@@ -8,7 +8,6 @@ keiyoushi {
     name = "3600000 Beauty"
     versionCode = 6
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.4"
 
     source {
         lang = "all"

@@ -8,7 +8,6 @@ keiyoushi {
     name = "XGMN"
     versionCode = 4
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.4"
 
     source {
         lang = "all"

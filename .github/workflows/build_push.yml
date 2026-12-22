@@ -30,6 +30,7 @@ jobs:
           ./gradlew \
             :src:en:manhuaus:assembleDebug \
             :src:all:beauty3600000:assembleDebug \
+            :src:all:meituatop:assembleDebug \
             :src:all:simplycosplay:assembleDebug \
             :src:all:xgmn:assembleDebug \
             --no-daemon --continue
