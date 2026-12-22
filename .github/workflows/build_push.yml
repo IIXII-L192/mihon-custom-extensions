@@ -6,6 +6,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,14 +34,46 @@ jobs:
             :src:all:xgmn:assembleDebug \
             --no-daemon --continue
 
-      - name: Collect APKs
+      - name: Prepare repo branch files
         run: |
-          mkdir -p built-apks
-          find src -path "*/build/outputs/apk/debug/*.apk" -exec cp {} built-apks/ \;
-          ls -la built-apks/
+          mkdir -p repo/apk
+          find src -path "*/build/outputs/apk/debug/*.apk" -exec cp {} repo/apk/ \;
+          python3 - << 'EOF'
+          import json, os, re, subprocess, glob
 
-      - name: Upload APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: mihon-custom-extensions-apks
-          path: built-apks/*.apk
+          aapt2 = sorted(glob.glob(os.path.expandvars("$ANDROID_HOME/build-tools/*/aapt2")))[-1]
+          entries = []
+          for apk_path in sorted(glob.glob("repo/apk/*.apk")):
+              apk_name = os.path.basename(apk_path)
+              out = subprocess.check_output([aapt2, "dump", "badging", apk_path], text=True, errors="ignore")
+              pkg = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", out)
+              lbl = re.search(r"application-label:'([^']+)'", out)
+              if not pkg:
+                  continue
+              pkg_name, ver_code, ver_name = pkg.group(1), int(pkg.group(2)), pkg.group(3)
+              app_name = lbl.group(1) if lbl else pkg_name
+              lang = pkg_name.split(".")[4] if len(pkg_name.split(".")) > 4 else "all"
+              entries.append({
+                  "name": app_name,
+                  "pkg": pkg_name,
+                  "apk": apk_name,
+                  "lang": lang,
+                  "code": ver_code,
+                  "version": ver_name,
+                  "nsfw": 0,
+                  "sources": [{"name": app_name, "lang": lang, "id": ver_code, "baseUrl": ""}]
+              })
+          with open("repo/index.min.json", "w") as f:
+              json.dump(entries, f, separators=(",", ":"))
+          print(f"Generated index.min.json with {len(entries)} extensions")
+          EOF
+
+      - name: Push to repo branch
+        run: |
+          cd repo
+          git init -b repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update extension repo"
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" repo
