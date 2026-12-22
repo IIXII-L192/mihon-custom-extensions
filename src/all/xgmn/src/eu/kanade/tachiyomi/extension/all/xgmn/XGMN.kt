@@ -1,133 +1,135 @@
 package eu.kanade.tachiyomi.extension.all.xgmn
 
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
-import eu.kanade.tachiyomi.source.online.HttpSource
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
+import keiyoushi.network.get
+import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.source.model.UpdateStrategy
+import keiyoushi.source.model.getUrlWithoutDomain
 import keiyoushi.utils.asJsoup
-import keiyoushi.utils.tryParse
+import keiyoushi.utils.tryParseDate
+import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Request
-import okhttp3.Response
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
+import org.jsoup.nodes.Document
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Source
-abstract class XGMN : HttpSource() {
-
-    override val supportsLatest = true
+abstract class XGMN : KeiSource() {
 
     private var redirectUrl: String? = null
 
     private val currentBaseUrl: String
         get() = redirectUrl ?: baseUrl
 
-    override fun popularMangaRequest(page: Int) = GET("$currentBaseUrl/top.html", headers)
+    override suspend fun getPopularMangaList(page: Int): MangasPage =
+        parseMangaList(client.get("$currentBaseUrl/top.html", Fetch.DOCUMENT).asJsoup())
 
-    override fun popularMangaParse(response: Response) = response.asJsoup().let { doc ->
+    override suspend fun getLatestMangaList(page: Int): MangasPage =
+        parseMangaList(client.get("$currentBaseUrl/new.html", Fetch.DOCUMENT).asJsoup())
+
+    private fun parseMangaList(doc: Document): MangasPage {
         redirectUrl = redirectUrl ?: doc.location().toHttpUrl().let { "${it.scheme}://${it.host}" }
-        val cur = doc.selectFirst(".current")?.text()?.toInt()
-        MangasPage(
-            doc.select(".related_box").map {
-                SManga.create().apply {
-                    thumbnail_url = it.selectFirst("img")?.absUrl("src")
-                    it.selectFirst("a")!!.let {
-                        title = it.attr("title")
-                        setUrlWithoutDomain(it.absUrl("href"))
-                    }
-                }
-            },
-            cur != null && cur < doc.selectFirst(".pagination strong")!!.text().toInt(),
-        )
+        val cur = doc.selectFirst(".current")?.text()?.toIntOrNull()
+        val mangas = doc.select(".related_box").map { box ->
+            val link = box.selectFirst("a")!!
+            SManga(
+                url = getUrlWithoutDomain(link.absUrl("href")),
+                title = link.attr("title"),
+                thumbnailUrl = box.selectFirst("img")?.absUrl("src"),
+            )
+        }
+        val total = doc.selectFirst(".pagination strong")?.text()?.toIntOrNull() ?: 0
+        return MangasPage(mangas, cur != null && cur < total)
     }
 
-    override fun latestUpdatesRequest(page: Int) = GET("$currentBaseUrl/new.html", headers)
-
-    override fun latestUpdatesParse(response: Response) = popularMangaParse(response)
-
-    override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = currentBaseUrl.toHttpUrl().newBuilder()
         if (query.isNotBlank()) {
             url.addPathSegments("plus/search/index.asp")
                 .addQueryParameter("keyword", query)
                 .addQueryParameter("p", page.toString())
         } else {
-            url.addPathSegments(filters.first().toString())
+            val activeFilters = filters.ifEmpty { getFilterList(null) }
+            url.addPathSegments(activeFilters.first().toString())
             if (page > 1) url.addPathSegment("page_$page.html")
         }
-        return GET(url.build(), headers)
-    }
-
-    override fun searchMangaParse(response: Response) = if (response.request.url.pathSegments.contains("search")) {
-        val doc = response.asJsoup()
-        redirectUrl = redirectUrl ?: doc.location().toHttpUrl().let { "${it.scheme}://${it.host}" }
-        val current = doc.selectFirst(".current")!!.text().toInt()
-        MangasPage(
-            doc.select(".node > p > a").map {
-                SManga.create().apply {
-                    title = it.text()
-                    setUrlWithoutDomain(it.absUrl("href"))
-                    thumbnail_url = "$currentBaseUrl/uploadfile/pic/${ID_REGEX.find(url)?.value}.jpg"
-                }
-            },
-            current < doc.select(".list .pagination a").size,
-        )
-    } else {
-        popularMangaParse(response)
-    }
-
-    override fun mangaDetailsParse(response: Response) = response.asJsoup().let { doc ->
-        redirectUrl = redirectUrl ?: doc.location().toHttpUrl().let { "${it.scheme}://${it.host}" }
-        SManga.create().apply {
-            author = doc.selectFirst(".item-2")?.text()?.substringAfter("模特：")
-            update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
-            status = SManga.COMPLETED
-        }
-    }
-
-    override fun chapterListParse(response: Response) = response.asJsoup().let { doc ->
-        redirectUrl = redirectUrl ?: doc.location().toHttpUrl().let { "${it.scheme}://${it.host}" }
-        listOf(
-            SChapter.create().apply {
-                setUrlWithoutDomain(doc.selectFirst(".current")!!.absUrl("href"))
-                name = doc.selectFirst(".article-title")!!.text()
-                chapter_number = 1F
-                date_upload = DATE_FORMAT.tryParse(
-                    doc.selectFirst(".item-1")?.text()?.substringAfter("更新："),
+        val doc = client.get(url.build(), Fetch.DOCUMENT).asJsoup()
+        if (query.isNotBlank()) {
+            redirectUrl = redirectUrl ?: doc.location().toHttpUrl().let { "${it.scheme}://${it.host}" }
+            val current = doc.selectFirst(".current")!!.text().toInt()
+            val mangas = doc.select(".node > p > a").map { link ->
+                val relativeUrl = getUrlWithoutDomain(link.absUrl("href"))
+                SManga(
+                    url = relativeUrl,
+                    title = link.text(),
+                    thumbnailUrl = "$currentBaseUrl/uploadfile/pic/${ID_REGEX.find(relativeUrl)?.value}.jpg",
                 )
-            },
-        )
+            }
+            return MangasPage(mangas, current < doc.select(".list .pagination a").size)
+        }
+        return parseMangaList(doc)
     }
 
-    override fun pageListParse(response: Response) = response.asJsoup().let { doc ->
+    override suspend fun getMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate {
+        val doc = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
+        redirectUrl = redirectUrl ?: doc.location().toHttpUrl().let { "${it.scheme}://${it.host}" }
+
+        val updatedManga = SManga(
+            url = manga.url,
+            title = manga.title,
+            thumbnailUrl = manga.thumbnailUrl,
+            author = doc.selectFirst(".item-2")?.text()?.substringAfter("模特："),
+            updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE,
+            status = SManga.Status.COMPLETED,
+        )
+        val chapter = SChapter(
+            url = getUrlWithoutDomain(doc.selectFirst(".current")!!.absUrl("href")),
+            name = doc.selectFirst(".article-title")!!.text(),
+            chapterNumber = 1F,
+            dateUpload = DATE_FORMAT.tryParseDate(
+                doc.selectFirst(".item-1")?.text()?.substringAfter("更新：")?.trim(),
+                ZONE,
+            ),
+        )
+        return SMangaUpdate(updatedManga, listOf(chapter))
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        val doc = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         val prefix = doc.selectFirst(".current")!!.absUrl("href").substringBeforeLast(".html")
-        val total = PAGE_SIZE_REGEX.find(doc.selectFirst(".article-title")!!.text())!!.value
+        val total = PAGE_SIZE_REGEX.find(doc.selectFirst(".article-title")!!.text())!!.value.toInt()
         val size = doc.select(".article-content p > img").size
-        List(total.toInt()) {
+        return List(total) {
             Page(
                 it,
-                prefix + (it / size).let { v -> if (v == 0) "" else "_$v" } + ".html#${it % size + 1}",
+                url = prefix + (it / size).let { v -> if (v == 0) "" else "_$v" } + ".html#${it % size + 1}",
             )
         }
     }
 
-    override fun imageUrlParse(response: Response): String {
-        val seq = response.request.url.fragment!!
-        val url = response.asJsoup()
+    override suspend fun getImageUrl(page: Page): String {
+        val seq = page.url.toHttpUrl().fragment!!
+        val url = client.get(page.url, Fetch.DOCUMENT).asJsoup()
             .selectXpath("//*[contains(@class,'article-content')]/p[@*[contains(.,'center')]]/img[position()=$seq]")
             .first() ?: throw Exception("没找到图片")
-        return "$currentBaseUrl/${getUrlWithoutDomain(url.absUrl("src"))}"
+        return "$currentBaseUrl/${stripDomain(url.absUrl("src"))}"
     }
 
-    override fun getFilterList() = buildFilterList()
+    override fun getFilterList(data: JsonElement?) = buildFilterList()
 
-    private fun getUrlWithoutDomain(url: String): String {
+    private fun stripDomain(url: String): String {
         val prefix = listOf("http://", "https://").firstOrNull(url::startsWith)
         return url.substringAfter(prefix ?: "").substringAfter('/')
     }
@@ -135,8 +137,7 @@ abstract class XGMN : HttpSource() {
     companion object {
         val ID_REGEX = Regex("\\d+(?=\\.html)")
         val PAGE_SIZE_REGEX = Regex("\\d+(?=P)")
-        val DATE_FORMAT = SimpleDateFormat("yyyy.MM.dd", Locale.ROOT).apply {
-            timeZone = TimeZone.getTimeZone("Asia/Shanghai")
-        }
+        val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy.MM.dd")
+        val ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
     }
 }

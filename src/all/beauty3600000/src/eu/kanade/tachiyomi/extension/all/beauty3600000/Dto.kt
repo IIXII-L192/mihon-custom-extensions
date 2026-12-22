@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.all.beauty3600000
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.UpdateStrategy
 import kotlinx.serialization.Serializable
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
@@ -15,20 +15,20 @@ class PostDto(
     val content: RenderedDto,
     val date: String,
 ) {
-    fun toSManga() = SManga.create().apply {
-        url = id.toString()
+    fun toSManga() = SManga(
+        url = id.toString(),
         title = this@PostDto.title.rendered.decodeHtmlEntities()
             .takeIf { it.isNotBlank() }
-            ?: throw Exception("Title is mandatory")
-        thumbnail_url = Jsoup.parseBodyFragment(content.rendered).selectFirst("img")?.attr("src")
-        status = SManga.COMPLETED
-        update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
-    }
+            ?: throw Exception("Title is mandatory"),
+        thumbnailUrl = Jsoup.parseBodyFragment(content.rendered).selectFirst("img")?.attr("src"),
+        status = SManga.Status.COMPLETED,
+        updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE,
+    )
 
-    fun toSChapter() = SChapter.create().apply {
-        url = id.toString()
-        name = "Gallery"
-    }
+    fun toSChapter() = SChapter(
+        url = id.toString(),
+        name = "Gallery",
+    )
 }
 
 @Serializable

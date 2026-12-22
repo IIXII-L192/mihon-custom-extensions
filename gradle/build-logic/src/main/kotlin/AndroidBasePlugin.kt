@@ -4,7 +4,6 @@ import com.android.build.api.dsl.DefaultConfig
 import com.android.build.api.dsl.LibraryDefaultConfig
 import io.github.keiyoushi.gradle.internal.configurations.configureKotlin
 import io.github.keiyoushi.gradle.internal.extensions.kei
-import io.github.keiyoushi.gradle.internal.extensions.spotlessTaskName
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
@@ -44,8 +43,6 @@ class AndroidBasePlugin : Plugin<Project> {
             // Both target the manifest the build generates, which no extension can change
             lint.disable += setOf("DataExtractionRules", "AppLinkWarning")
         }
-
-        tasks.getByName("preBuild").dependsOn(spotlessTaskName())
     }
 }
 

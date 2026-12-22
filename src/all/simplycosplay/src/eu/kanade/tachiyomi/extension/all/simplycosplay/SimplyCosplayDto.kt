@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.all.simplycosplay
 
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.UpdateStrategy
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -21,12 +21,12 @@ data class BrowseItem(
     val type: String,
     val preview: Images,
 ) {
-    fun toSManga() = SManga.create().apply {
-        title = this@BrowseItem.title ?: ""
-        url = "/${type.lowercase().trim()}/new/$slug"
-        thumbnail_url = preview.urls.thumb.url
-        description = preview.publish_date?.let { "Date: $it" }
-    }
+    fun toSManga() = SManga(
+        url = "/${type.lowercase().trim()}/new/$slug",
+        title = this@BrowseItem.title?.takeIf { it.isNotBlank() } ?: slug,
+        thumbnailUrl = preview.urls.thumb.url,
+        description = preview.publish_date?.let { "Date: $it" },
+    )
 }
 
 @Serializable
@@ -58,33 +58,25 @@ data class DetailsResponse(
     val tags: List<Tag>? = emptyList(),
     val image_count: Int? = null,
 ) {
-    fun toSManga() = SManga.create().apply {
-        title = this@DetailsResponse.title ?: ""
-        url = "/${type.lowercase().trim()}/new/$slug"
-        thumbnail_url = preview.urls.thumb.url
-        genre = tags?.mapNotNull { it ->
-            it.name?.trim()?.split(" ")?.let { genre ->
-                genre.map {
-                    it.replaceFirstChar { char ->
-                        if (char.isLowerCase()) {
-                            char.titlecase(
-                                Locale.ROOT,
-                            )
-                        } else {
-                            char.toString()
-                        }
-                    }
+    fun toSManga() = SManga(
+        url = "/${type.lowercase().trim()}/new/$slug",
+        title = this@DetailsResponse.title?.takeIf { it.isNotBlank() } ?: slug,
+        thumbnailUrl = preview.urls.thumb.url,
+        genres = tags?.mapNotNull { tag ->
+            tag.name?.trim()?.split(" ")?.joinToString(" ") { word ->
+                word.replaceFirstChar { char ->
+                    if (char.isLowerCase()) char.titlecase(Locale.ROOT) else char.toString()
                 }
-            }?.joinToString(" ")
-        }?.joinToString()
+            }
+        } ?: emptyList(),
         description = buildString {
             append("Type: $type\n")
             image_count?.let { append("Images: $it\n") }
             preview.publish_date?.let { append("Date: $it\n") }
-        }
-        update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
-        status = SManga.COMPLETED
-    }
+        },
+        updateStrategy = UpdateStrategy.ONLY_FETCH_ONCE,
+        status = SManga.Status.COMPLETED,
+    )
 }
 
 @Serializable
